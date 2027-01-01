@@ -490,6 +490,47 @@ size_t ResourceManager::UnloadCachedUnder(const std::vector<std::string>& prefix
     }
     return dropped.size();
 }
+
+template <typename Entry> static IResource* CachedResource(const Entry& entry) {
+    const auto* resource = std::get_if<std::shared_ptr<IResource>>(&entry);
+    return resource != nullptr ? resource->get() : nullptr;
+}
+
+void ResourceManager::ForEachCached(const std::function<void(std::string_view path, IResource* resource)>& fn) {
+    const std::lock_guard<std::mutex> lock(mMutex);
+    for (const auto& [identifier, entry] : mResourceCache) {
+        IResource* resource = CachedResource(entry);
+        if (resource != nullptr) {
+            std::string_view path = identifier.Path;
+            if (path.starts_with("__OTR__")) {
+                path.remove_prefix(7);
+            }
+            fn(path, resource);
+        }
+    }
+}
+
+size_t ResourceManager::UnloadCachedIf(const std::function<bool(std::string_view path, IResource* resource)>& unload) {
+    // destroyed after the lock is let go, as UnloadCachedUnder does
+    std::vector<std::variant<ResourceLoadError, std::shared_ptr<IResource>>> dropped;
+    {
+        const std::lock_guard<std::mutex> lock(mMutex);
+        for (auto it = mResourceCache.begin(); it != mResourceCache.end();) {
+            IResource* resource = CachedResource(it->second);
+            std::string_view path = it->first.Path;
+            if (path.starts_with("__OTR__")) {
+                path.remove_prefix(7);
+            }
+            if (resource != nullptr && unload(path, resource)) {
+                dropped.push_back(std::move(it->second));
+                it = mResourceCache.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    return dropped.size();
+}
 #endif
 
 void ResourceManager::CacheExternalResource(const std::string& filePath, std::shared_ptr<IResource> resource) {

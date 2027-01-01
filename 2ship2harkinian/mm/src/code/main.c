@@ -52,7 +52,7 @@ void Heaps_Free(void);
 #ifdef LUS_XBOX
 void LusXbox_Step(const char* step); // xbox/src/xbox_main.cpp: time and memory at each step
 #endif
-#ifdef __GNUC__
+#if defined(__GNUC__) && !defined(LUS_ARM) // (the console: arm/src/arm_sys.c calls it)
 #define SDL_main main
 #endif
 

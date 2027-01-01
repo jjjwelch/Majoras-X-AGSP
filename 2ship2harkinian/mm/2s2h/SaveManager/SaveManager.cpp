@@ -30,7 +30,11 @@ extern FileSelectState* gFileSelectState;
     ((GET_NEWF(save, 0) == 'Z') && (GET_NEWF(save, 1) == 'E') && (GET_NEWF(save, 2) == 'L') && \
      (GET_NEWF(save, 3) == 'D') && (GET_NEWF(save, 4) == 'A') && (GET_NEWF(save, 5) == '3'))
 
+#ifdef LUS_ARM
+const std::filesystem::path savesFolderPath("save/saves"); // where the console's earlier builds have them
+#else
 const std::filesystem::path savesFolderPath(Ship::Context::GetPathRelativeToAppDirectory("saves", appShortName));
+#endif
 
 // Migrations
 // The idea here is that we can read in any version of the save as generic JSON, then apply migrations
@@ -116,6 +120,10 @@ extern "C" int LusXbox_SaveOpen(const char* name, const char* player, const char
 extern "C" void LusXbox_SaveName(const char* name, const char* player);
 extern "C" void LusXbox_SaveGone(const char* name);
 extern "C" void LusXbox_FlushDirOf(const char* file);
+#ifdef LUS_ARM
+extern "C" void LusXbox_SaveRun(void (*run)(void*), void* arg); // arm/src/mm_host.cpp
+extern "C" void LusXbox_SaveWait(void);
+#endif
 
 // a save's player name in ASCII, from the game's characters (as the PC's save editor, DeveloperTools/SaveEditor.cpp,
 // which isn't built here): its new cycle save's, else its owl save's; "" if it has neither
@@ -146,7 +154,10 @@ static std::string PlayerNameOf(const nlohmann::json& j) {
 // where a save file is: the saves folder, or on the Xbox a slot's save game (xbox_save.cpp)
 static std::filesystem::path SaveFilePath(const std::filesystem::path& fileName) {
     const std::filesystem::path path = savesFolderPath / fileName;
-#ifdef LUS_XBOX
+#ifdef LUS_ARM
+    LusXbox_SaveWait(); // (not while it is being written)
+    return path;
+#elif defined(LUS_XBOX)
     char out[260];
     LusXbox_SavePath(fileName.string().c_str(), path.string().c_str(), out, sizeof(out));
     return std::filesystem::path(out);
@@ -155,6 +166,36 @@ static std::filesystem::path SaveFilePath(const std::filesystem::path& fileName)
 #endif
 }
 
+#ifdef LUS_ARM
+// written by a thread of its own, so the game doesn't stop for the card; beside the old one, which goes when it is whole
+namespace {
+struct SaveJob {
+    std::filesystem::path path;
+    nlohmann::json j;
+};
+} // namespace
+void SaveManager_WriteSaveFile(const std::filesystem::path& fileName, nlohmann::json j) {
+    LusXbox_SaveRun(
+        [](void* arg) {
+            std::unique_ptr<SaveJob> job((SaveJob*)arg);
+            const std::filesystem::path part = job->path.string() + ".part";
+            try {
+                std::filesystem::create_directories(savesFolderPath);
+                std::ofstream o(part);
+                o << std::setw(4) << job->j << std::endl;
+                o.close();
+                if (!o) {
+                    SPDLOG_ERROR("Failed to write save file");
+                    return;
+                }
+                LusXbox_FlushDirOf(part.string().c_str());
+                std::filesystem::rename(part, job->path);
+                LusXbox_FlushDirOf(job->path.string().c_str());
+            } catch (...) { SPDLOG_ERROR("Failed to write save file"); }
+        },
+        new SaveJob{ savesFolderPath / fileName, std::move(j) });
+}
+#else
 void SaveManager_WriteSaveFile(const std::filesystem::path& fileName, nlohmann::json j) {
 #ifdef LUS_XBOX
     // a slot's file into its save game, made on the slot's first save and named after its player
@@ -179,6 +220,7 @@ void SaveManager_WriteSaveFile(const std::filesystem::path& fileName, nlohmann::
     LusXbox_FlushDirOf(filePath.string().c_str());
 #endif
 }
+#endif
 
 void SaveManager_DeleteSaveFile(const std::filesystem::path& fileName) {
     const std::filesystem::path filePath = SaveFilePath(fileName);
@@ -214,7 +256,7 @@ int SaveManager_ReadSaveFile(const std::filesystem::path& fileName, nlohmann::js
     }
 
     try {
-#ifdef LUS_XBOX
+#if defined(LUS_XBOX) && !defined(LUS_ARM)
         {
             XboxAudioThroughRead audioGoesOn;
             std::ifstream i(filePath);
@@ -270,7 +312,7 @@ void SaveManager_MoveInvalidSaveFile(const std::filesystem::path& fileName, cons
 
     try {
         if (std::filesystem::exists(filePath)) {
-#ifdef LUS_XBOX
+#if defined(LUS_XBOX) && !defined(LUS_ARM)
             // from the slot's save game on U: to T:\saves: a move across drives is a copy, then a delete
             if (!std::filesystem::exists(savesFolderPath)) {
                 std::filesystem::create_directory(savesFolderPath);

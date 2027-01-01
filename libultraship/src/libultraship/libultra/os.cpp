@@ -26,7 +26,14 @@ int32_t osContStartReadData(OSMesgQueue* mesg) {
     return 0;
 }
 
+#ifdef LUS_ARM
+extern "C" void mm_pads(OSContPad* pads); // arm/src/mm_host.cpp
+#endif
 void osContGetReadData(OSContPad* pad) {
+#ifdef LUS_ARM
+    mm_pads(pad);
+    return;
+#endif
     memset(pad, 0, sizeof(OSContPad) * __osMaxControllers);
 
     Ship::Context::GetRawInstance()->GetControlDeck()->WriteToPad(pad);

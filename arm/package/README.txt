@@ -1,0 +1,22 @@
+The Legend of Zelda: Majora's Mask (US 1.2) - native build of the Majoras-X port (2Ship2Harkinian 9.3.1)
+original source: https://github.com/Team-Resurgent/Majoras-X
+
+Controls: A = A, left face button = B, L2 / R2 = Z (target), L1 / R1 = R (shield), Start = pause (save there),
+top face button = C-up (Navi), right face button = C-down, right stick = the C buttons, left stick / D-pad = move.
+The console's own pads: R = Z (target), L = R (shield), Select held + D-pad = the C buttons.
+Remap the buttons on the AGSP Game Tool's Controls tab (it puts a buttons.txt next to the game; delete it for the
+built-in layout).
+Exit the game: hold Home ~1 second. (Save first: Start, then B.)
+
+mm.o2r was made from your own ROM on your own PC; do not share it. 2ship.o2r is the port's own.
+Saves are in the save folder; the game's settings in shipofharkinian.json.
+
+mm.ini:
+renderheight=720   lines the picture is drawn with: 720 is the sharpest, 480 is easier on the console
+renderwidth=0      how wide it is drawn, 0 = as the picture's shape asks for
+widescreen=1       1 = the picture fills a 16:9 screen, with more to see at the sides; 0 = the game's own 4:3 picture
+fps=0              pictures a second: 0 = 60 where the console manages it, else 30; or always 60, 30 or 20
+audiolatency=60    the sound chip's own buffer, in milliseconds
+novsync=0          1 = don't wait for the television (the picture can tear)
+Delete a line to get the standard value.
+Logs: mm.log (this run), mm.prev.log (the last one).

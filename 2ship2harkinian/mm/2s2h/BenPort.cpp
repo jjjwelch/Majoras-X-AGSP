@@ -143,6 +143,12 @@ extern "C" double LusXbox_Seconds(void);         // libultraship's gfx_xbox.cpp:
 extern "C" double LusXbox_WaitSeconds(void);     // and the time spent waiting for blanks
 extern "C" double gLusxCyclesPerMs;              // xbox/src/xbox_main.cpp: the CPU's real clock
 #define XBOX_STEP(s) LusXbox_Step(s)
+#ifdef LUS_ARM
+extern "C" int arm_pace(int fields); // arm/src/arm_sys.c
+extern "C" int arm_cfg_int(const char* key, int def);
+extern "C" void arm_log(const char* fmt, ...);
+extern "C" void arm_picture_done(void);
+#endif
 
 // The frame rate, chosen each game tick (Graph_ProcessGfxCommands): 60 when three interpolated frames fit
 // in a tick (MM's logic runs at 20: 50 ms), else 30 (one and a half), else the game's own 20. The
@@ -161,6 +167,73 @@ static bool sXboxMenuRan;           // this tick stopped for the port's menu (Xb
 extern "C" uint64_t gLusxHeapCycles; // xbox/src/xbox_glue.cpp: new and delete, all threads'
 extern "C" uint32_t gLusxHeapCalls;
 
+#ifdef LUS_ARM
+extern "C" double gpu_last_ms(void); // arm/src/gpu_draw_arm.c: what the graphics chip took for a picture, when it was last asked; 0: not yet
+extern "C" void gpu_ask_ms(void);
+extern "C" void gpu_forget_ms(void);
+
+// The console's: 60 pictures a second where they fit, else 30, else the game's own 20. A tick is late when the clock says so, whatever the reason; back up
+// only where the game's thread has the time and the graphics chip was measured to have it too (gpu_ask_ms). How long it may take for 60 is learnt: when
+// they didn't fit after all, what it is found to take there is too much, and that is believed less and less as time goes by.
+static void LusXbox_GovernFps(double tickStart, double rendered, double renderWaited, int frames, int updateRate) {
+    static const int sFixed = arm_cfg_int("testclock", 0) ? 60 : arm_cfg_int("fps", 0); // mm.ini: 60, 30 or 20; 0: as it goes
+    static double sPrevEnd, sBase, sSub, sPeriod;
+    static int sLate, sFits, sHold, sTicks, sLearn, sDowns;
+    static double sLimit = 14.6;
+    const double end = LusXbox_Seconds();
+    const double budget = std::max(updateRate, 1) / 60.0;
+    const uint32_t own = 60 / std::max(updateRate, 1);
+
+    if (sFixed) {
+        sXboxFps = std::max<uint32_t>(sFixed, own);
+        return;
+    }
+    if (sPrevEnd != 0.0 && frames > 0 && end - sPrevEnd < 0.4) { // (a load says nothing about what ticks cost)
+        const double base = (tickStart - sPrevEnd) + (end - rendered), sub = (rendered - tickStart - renderWaited) / frames, period = end - sPrevEnd;
+        sBase += (base - sBase) * 0.15;
+        sSub += (sub - sSub) * 0.15;
+        sPeriod += (period - sPeriod) * 0.25;
+        if (sXboxFps < own) {
+            sXboxFps = own;
+        }
+        const uint32_t higher = sXboxFps >= 60 ? 60 : std::max<uint32_t>(sXboxFps == 30 ? 60 : 30, own);
+        const uint32_t lower = std::max<uint32_t>(sXboxFps >= 60 ? 30 : 20, own);
+        const double gpu = gpu_last_ms();
+        const bool room = sBase + sSub * (higher * updateRate / 60.0) < budget * 0.92 && gpu > 0.0 && gpu < (higher == 60 ? sLimit : 29.0);
+
+        sHold = sHold > 0 ? sHold - 1 : 0;
+        sLate = sPeriod > budget * 1.12 ? sLate + 1 : 0;
+        sFits = higher != sXboxFps && sHold == 0 && room && sLate == 0 ? sFits + 1 : 0;
+        if (sLate >= 5 && lower != sXboxFps) {
+            sXboxFps = lower;
+            sLate = sFits = 0;
+            sPeriod = budget;
+            sHold = 40;
+            sLearn = lower < 60 ? 32 : 0;
+            gpu_forget_ms();
+            sDowns++;
+        } else if (sFits >= 12) {
+            sXboxFps = higher;
+            sLate = sFits = 0;
+        }
+        if (sXboxFps != 60 && sTicks % 8 == 0) {
+            gpu_ask_ms();
+        }
+        if (sLearn > 0 && --sLearn == 0 && gpu > 0.0) {
+            sLimit = std::max(11.0, std::min(sLimit, gpu * 0.95));
+        }
+        sLimit = std::min(14.6, sLimit + 0.0025);
+        if (++sTicks % 200 == 0) {
+            arm_log("pace: %u pictures a second; a tick: the game %.1f ms, each picture %.1f more, %.1f in all of %.0f; the graphics chip %.1f ms a picture (60 below %.1f); %d times down\n", sXboxFps,
+                    sBase * 1000.0, sSub * 1000.0, sPeriod * 1000.0, budget * 1000.0, gpu, sLimit, sDowns);
+            sDowns = 0;
+        }
+    } else {
+        sHold = 0;
+    }
+    sPrevEnd = end;
+}
+#else
 static void LusXbox_GovernFps(double tickStart, double rendered, double renderWaited, int frames, int updateRate) {
     static double sPrevEnd, sBase, sRec, sSub, sAudio, sPeriod;
     static int sOver, sUnder, sTicks, sHold, sLongTicks;
@@ -258,6 +331,7 @@ static void LusXbox_GovernFps(double tickStart, double rendered, double renderWa
         sLongTicks = 0;
     }
 }
+#endif
 #else
 #define XBOX_STEP(s)
 #endif
@@ -1536,7 +1610,7 @@ extern "C" void Graph_StartFrame() {
 }
 
 // Interpolated frames of a tick are evenly spaced numerators time+step, time+2*step, ... over denom.
-#ifdef LUS_XBOX
+#if defined(LUS_XBOX) && !defined(LUS_ARM)
 // The port's menu (xbox/src/lusx_menu.cpp), inside the tick: the game stays where it is, in this call, and the screen is
 // the tick's frame again under the menu. The tick is still open (RunCommands held back its last replay), so what the
 // recording draws with stays; the replay at the end closes it, and leaves the renderer as any tick would.
@@ -1572,7 +1646,24 @@ void RunCommands(Gfx* Commands, int time, int step, int denom, int count) {
         static_cast<UIWidgets::Colors>(CVarGetInteger("gSettings.Menu.Theme", UIWidgets::Colors::LightBlue));
     ImGui::PushStyleColor(ImGuiCol_TitleBgActive, UIWidgets::ColorValues.at(themeColor));
 #endif
-#ifdef LUS_XBOX
+#ifdef LUS_ARM
+    // the console: each picture is made from the list with the matrices blended (arm/src/gfx_arm.c), and shown on its own field
+    static MtxBlends sBlended;
+    sBlended.Clear();
+    sXboxRecordSeconds = 0.0;
+    const int fields = std::max(1, (int)(60 / wnd->GetTargetFps()));
+    for (int i = 0; i < count; i++) {
+        time += step;
+        if (time != denom) {
+            FrameInterpolation_InterpolateInto((float)time / denom, sBlended);
+        }
+        intp->mInterpolationT = (float)time / denom;
+        wnd->Picture(Commands, time == denom ? nullptr : &sBlended);
+        intp->mInterpolationIndex++;
+        arm_picture_done();
+        arm_pace(fields);
+    }
+#elif defined(LUS_XBOX)
     // the display list once a tick (recorded by the backend), each frame a replay of it with the
     // matrices blended: what UltraX does for Majora-X, where 2Ship runs the whole list for every frame
     double recordStart = LusXbox_Seconds();
@@ -1786,6 +1877,9 @@ extern "C" void ResourceMgr_DirtyDirectory(const char* resName) {
 // loaded again from the archive when asked for. 2Ship keeps all it ever loads, and every area visited held
 // its MBs of the 64 for good. Kept: the keep objects, and Link's forms and masks, which every scene uses.
 extern "C" void ResourceMgr_XboxUnloadScene(void) {
+#ifdef LUS_ARM // (the console has the memory: all of it stays)
+    return;
+#endif
     size_t n = Ship::Context::GetRawInstance()->GetResourceManager()->UnloadCachedUnder(
         { "scenes/", "objects/" }, { "objects/gameplay_", "objects/object_link_", "objects/object_mask_" });
     SPDLOG_INFO("lus-x: {} resources of the last scene unloaded", n);

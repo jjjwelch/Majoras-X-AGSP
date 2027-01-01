@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
@@ -143,6 +145,16 @@ class ResourceManager {
      * the path ignored): a scene's, when it's left. How many.
      */
     size_t UnloadCachedUnder(const std::vector<std::string>& prefixes, const std::vector<std::string>& keep);
+    /**
+     * @brief Calls `fn` with each loaded resource and its path (an "__OTR__" before it taken off), under the cache's
+     * lock: `fn` mustn't load or unload anything.
+     */
+    void ForEachCached(const std::function<void(std::string_view path, IResource* resource)>& fn);
+    /**
+     * @brief Unloads the loaded resources `unload` says yes to (path as ForEachCached's), called under the cache's
+     * lock as ForEachCached's `fn` is; they're destroyed after it's let go. How many.
+     */
+    size_t UnloadCachedIf(const std::function<bool(std::string_view path, IResource* resource)>& unload);
 #endif
 
     /**
