@@ -27,7 +27,11 @@ extern FileSelectState* gFileSelectState;
 }
 
 #define CVAR_NAME "gEnhancements.Saving.NewFileSetup"
+#ifdef LUS_ARM // (the game as it was: no presets and no randomizer, whose logic isn't in this build, before a name is asked for)
+#define CVAR 0
+#else
 #define CVAR CVarGetInteger(CVAR_NAME, 1)
+#endif
 
 typedef enum {
     NEW_FILE_SETUP_ROW_PRESET,

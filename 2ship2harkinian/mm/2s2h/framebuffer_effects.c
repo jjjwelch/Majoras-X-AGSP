@@ -76,7 +76,7 @@ void FB_CopyToFramebuffer(Gfx** gfxp, s32 fb_src, s32 fb_dest, u8 oncePerFrame, 
 void FB_WriteFramebufferSliceToCPU(Gfx** gfxp, void* buffer, u8 byteSwap) {
     Gfx* gfx = *gfxp;
 
-#ifdef LUS_XBOX
+#if defined(LUS_XBOX) && !defined(LUS_ARM)
     // Read straight from the frame as it stands (framebuffer 0), scaled and cropped on the way, with no copy and no
     // framebuffer of its own: the GPU's targets stay as they are. A copy here, mid-frame, stopped xemu with
     // `assert(surface_zeta.buffer_dirty)`.

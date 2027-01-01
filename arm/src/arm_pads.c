@@ -147,6 +147,7 @@ void arm_pad_read(MmPad *p)
     /* the D-pad moves too, on an axis the stick leaves idle */
     if (abs(bx) < IDLE) bx = p->buttons & 0x0200 ? -STICK_MAX : p->buttons & 0x0100 ? STICK_MAX : bx;
     if (abs(by) < IDLE) by = p->buttons & 0x0800 ? STICK_MAX : p->buttons & 0x0400 ? -STICK_MAX : by;
+    p->buttons &= 0xF0FF;       /* (and does nothing else: the game's own D-pad turns the pause menu's pages, where the pages' cursor is wanted) */
     p->x = (int8_t)bx;
     p->y = (int8_t)by;
 }

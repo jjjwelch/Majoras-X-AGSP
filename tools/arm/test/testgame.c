@@ -3,11 +3,13 @@
  *                        3 deku, 4 himself; SB_DAY=1..3; SB_TIME=0x8000: noon; SB_CS=0xFFF0: that cutscene
  *   SB_TOUR=a:b          the entrance table's scenes a to b (ENTR_SCENE_...), each from its first way in, for SB_STAY ticks, and a picture at the end of each
  *   SB_POS="x y z yaw"   Link is put there, SB_AT ticks after he came (default 20)
+ *   SB_CLEFT=n           that item is on C-left from the start;  SB_TELOP=1: in by way of "Dawn of the First Day"
  *   SB_PICK="x y"        what is drawn there (0..1) goes into mm.log, when a picture is taken (SB_TOUR)
  *   SB_ITEM=n            that item is given */
 #include <libultraship/libultra.h>
 #include "global.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "overlays/gamestates/ovl_daytelop/z_daytelop.h"
 extern int gTestSwaps;
 extern GameState *gGameState;
 extern PlayState *gPlayState;
@@ -51,6 +53,8 @@ static void go(int entrance)
     gWeatherMode = WEATHER_MODE_CLEAR;
     STOP_GAMESTATE(gGameState);
     SET_NEXT_GAMESTATE(gGameState, Play_Init, sizeof(PlayState));
+    if (getenv("SB_CLEFT")) { const int it = env("SB_CLEFT", 0); gSaveContext.save.saveInfo.equips.buttonItems[0][EQUIP_SLOT_C_LEFT] = it; gSaveContext.save.saveInfo.equips.cButtonSlots[0][EQUIP_SLOT_C_LEFT] = it; }
+    if (getenv("SB_TELOP")) { gSaveContext.save.day = env("SB_DAY", 1); gSaveContext.save.time = CLOCK_TIME(6, 0); SET_NEXT_GAMESTATE(gGameState, DayTelop_Init, sizeof(DayTelopState)); }
     printf("TEST: entrance %x at %d\n", entrance, gTestSwaps);
 }
 

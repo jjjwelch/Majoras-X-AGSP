@@ -81,6 +81,7 @@ int gpu_draw_start(void);               /* the window is there and the picture's
 GpuFrame *gpu_frame_get(void);          /* the next one to fill in, empty; waits for it */
 void gpu_frame_put(GpuFrame *f);        /* filled in: drawn and shown when its turn comes */
 void gpu_frame_wait(void);              /* until there is room for another */
+void gpu_frames_done(void);             /* until all are drawn */
 void gpu_screen(int *w, int *h);
 void gpu_perf(double *draw, double *swap, double *wait, unsigned *pics);
 void gpu_ask_ms(void);                  /* time one of the next pictures, */

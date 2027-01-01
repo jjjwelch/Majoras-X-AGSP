@@ -68,6 +68,11 @@ void gfx_native(float w, float h) { sNatW = w; sNatH = h; }
 void gfx_size(int *w, int *h) { gpu_screen(w, h); if (!sWideOn && *w * 3 > *h * 4) *w = *h * 4 / 3; }
 
 static float aspect(void) { return sInto == 0 || sFb[sInto].wide ? (float)(sH * 4) / (float)(sW * 3) : 1.0f; }      /* the 4:3 picture in the middle of a wide one */
+/* a piece of the picture as it stands, for the next things drawn to show (the Deku bubble): the game has it read into memory and loads a texture of it from
+ * there; it stays with the graphics chip here, and that address stands for it */
+static int sPieceFb, sWasRead;
+static uint32_t sPieceAt;
+
 static float into_w(void) { return sInto ? (float)sFb[sInto].w : sNatW; }
 static float into_h(void) { return sInto ? (float)sFb[sInto].h : sNatH; }
 
@@ -645,6 +650,20 @@ static int tile_look(int number, Look *l)
         }
     }
     if (!THERE(k.addr) || k.stride == 0) return 0;
+    if (sPieceFb && k.addr == sPieceAt)
+    {
+        static Tex piece;
+
+        piece.gpu = sPieceFb;
+        piece.opaque = 1;
+        piece.iu = 1.0f / (float)sFb[sPieceFb].w;
+        piece.iv = -1.0f / (float)sFb[sPieceFb].h;      /* (its first row is the lowest) */
+        l->t = &piece;
+        l->u0 = -t->uls * 0.25f * piece.iu;
+        l->v0 = 1.0f - t->ult * 0.25f * piece.iv;
+        l->wu = l->wv = 2;
+        return 1;
+    }
     l->wu = (uint8_t)wrap_of(t->cs, t->ms, tw, &w, &mw);
     l->wv = (uint8_t)wrap_of(t->ct, t->mt, th, &hh, &mh);
     if (w > 1024 || hh > 1024) return 0;
@@ -2295,7 +2314,33 @@ static void run_list(const Gfx *g, int depth)
                 if (done) *done = 1;
                 break;
             }
-            case 0x3e: if ((w0 & 255) < (uint32_t)sFbN) op(GPU_OP_READ, (int)(w0 & 255), (void *)w1); g++; break;
+            case 0x3e:
+            {
+                const int x = (int)(g[1].words.w0 & 0xFFFF), y = (int)(g[1].words.w0 >> 16), w = (int)(g[1].words.w1 & 0xFFFF), h = (int)(g[1].words.w1 >> 16);
+
+                if ((w0 & 255) == 0)    /* a piece of the screen: once a step is enough */
+                {
+                    if (sPieceFb == 0)
+                    {
+                        sPieceFb = gfx_frame_buffer(w, h, 0);
+                        sFb[sPieceFb].realW = w * sH / 240; sFb[sPieceFb].realH = h * sH / 240;
+                    }
+                    sPieceAt = w1 + (uint32_t)(y * 320 + x) * 2;
+                    if (sIndex == 0 && sPieceFb)
+                    {
+                        op(GPU_OP_COPY, sPieceFb, NULL);
+                        if (sM.m) { sM.m->sc[2] = (int16_t)(sW / 2 + (x - 160) * sH / 240); sM.m->sc[3] = (int16_t)((240 - y - h) * sH / 240); }
+                    }
+                }
+                else if ((w0 & 255) < (uint32_t)sFbN && sBetween == 1.0f)
+                {
+                    op(GPU_OP_READ, (int)(w0 & 255), (void *)w1);
+                    if (sM.m) sM.m->cc1 = w0 >> 8 & 1;
+                    sWasRead = 1;
+                }
+                g++;
+                break;
+            }
             case (u8)G_SETTILE:
             {
                 Tile n = sTile[w1 >> 24 & 7];
@@ -2474,6 +2519,7 @@ void gfx_picture(const void *list, float between)
     sLast = sF;
     gpu_frame_put(sF);
     sF = NULL;
+    if (sWasRead) { gpu_frames_done(); sWasRead = 0; }          /* (the game looks at it next) */
     gGfxMs += (now_s() - t1) * 1000.0;
 }
 

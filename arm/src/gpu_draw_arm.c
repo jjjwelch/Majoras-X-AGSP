@@ -613,18 +613,18 @@ static void other(const GpuFrame *f, const GpuMat *m)
     {
         const int full = w == sDispW && h == sDispH;
 
-        if (target(&sFbs[n], full ? sPicW : w, full ? sPicH : h) != 0) return;
+        if (target(&sFbs[n], full ? sPicW : w * sPicW / sDispW, full ? sPicH : h * sPicH / sDispH) != 0) return;
         sTex[n] = sFbs[n].tex;
         sSampler[n] = 0;
         sInto = -1;
         into(f, 0);
         bind_tex(0, sTex[n]);
         if (sUnit != 0) { glActiveTexture(GL_TEXTURE0); sUnit = 0; }
-        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, sFbs[n].w, sFbs[n].h);
+        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, m->sc[2] * sPicW / sDispW, m->sc[3] * sPicH / sDispH, sFbs[n].w, sFbs[n].h);
     }
     else if (m->op == GPU_OP_READ && sFbs[n].tex)
     {
-        /* 5 bits each and one of alpha, the high byte first, the top row first */
+        /* 5 bits each and one of alpha, the top row first; the high byte first if a list is to show it */
         uint8_t *to = (uint8_t *)(uintptr_t)m->cc0, *all = malloc(w * h * 4);
         int x, y;
 
@@ -637,8 +637,8 @@ static void other(const GpuFrame *f, const GpuMat *m)
                 const uint8_t *p = all + ((h - 1 - y) * w + x) * 4;
                 const unsigned v = (unsigned)(p[0] >> 3) << 11 | (unsigned)(p[1] >> 3) << 6 | (unsigned)(p[2] >> 3) << 1 | 1u;
 
-                *to++ = (uint8_t)(v >> 8);
-                *to++ = (uint8_t)v;
+                *to++ = (uint8_t)(m->cc1 ? v >> 8 : v);
+                *to++ = (uint8_t)(m->cc1 ? v : v >> 8);
             }
         free(all);
     }
@@ -932,6 +932,14 @@ void gpu_frame_wait(void)
     while (sPut - sDone >= 2) pthread_cond_wait(&sCv, &sMu);
     pthread_mutex_unlock(&sMu);
     sWaitMs += now_ms() - t0;
+}
+
+void gpu_frames_done(void)
+{
+    if (!sThreaded) return;
+    pthread_mutex_lock(&sMu);
+    while (sPut != sDone) pthread_cond_wait(&sCv, &sMu);
+    pthread_mutex_unlock(&sMu);
 }
 
 void gpu_ask_ms(void) { sAsk = 1; }
