@@ -569,6 +569,51 @@ static int group_cmp(const void *pa, const void *pb)
 static GLuint sMain;                    /* what the picture is drawn into */
 static int sBegun;
 
+/* A copy of the whole screen that the list wants halfway (the motion blur's, the pause menu's background) costs as much as all the rest when the chip has to make
+ * one: where nothing after it needs the depth, the part before it is drawn into the frame buffer itself, which is then shown on the screen. The one
+ * from the last time is still being looked at while that goes on, so there are two that change places. */
+static Target sSpare;
+static int sTurn;                       /* the frame buffer that is for, or 0 */
+static GLuint sScreen;
+
+static void arrays(void)
+{
+    glBindBuffer(GL_ARRAY_BUFFER, sVbo[sBuf]);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sIbo[sBuf]);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(GpuVtx), (const void *)offsetof(GpuVtx, x));
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(GpuVtx), (const void *)offsetof(GpuVtx, u));
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GpuVtx), (const void *)offsetof(GpuVtx, col));
+    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GpuVtx), (const void *)offsetof(GpuVtx, ofs));
+    glEnableVertexAttribArray(1);
+    glEnableVertexAttribArray(2);
+    glEnableVertexAttribArray(3);
+}
+
+static int turn_of(const GpuFrame *f, uint32_t ng)
+{
+    uint32_t i;
+    int n = 0;
+
+    for (i = 0; i < ng; i++)
+    {
+        const GpuMat *m = &f->mat[sGroup[i].mat];
+
+        if (m->op == GPU_OP_COPY)
+        {
+            if (n) return 0;
+            if (m->sc[0] == sDispW && m->sc[1] == sDispH) n = m->into;
+        }
+        else if (n && m->op == GPU_OP_DRAW && !m->into && sGroup[i].count && (m->test || m->write))
+        {
+            static int told;
+
+            if (!told++) arm_log("gpu: a copy of the screen with more to draw behind things after it\n");
+            return 0;
+        }
+    }
+    return n && target(&sSpare, sPicW, sPicH) == 0 ? n : 0;
+}
+
 static void into(const GpuFrame *f, int fb)
 {
     if (sInto == fb) return;
@@ -608,6 +653,29 @@ static void other(const GpuFrame *f, const GpuMat *m)
         glClearColor(0, 0, 0, 0);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         gl_forget();
+    }
+    else if (m->op == GPU_OP_COPY && n == sTurn)
+    {
+        static const GLenum depth = GL_DEPTH_ATTACHMENT;
+        const Target t = sFbs[n];
+
+        into(f, 0);                     /* (if nothing was drawn) */
+        if (sDiscard) glDiscardFramebufferEXT(GL_FRAMEBUFFER, 1, &depth);
+        sFbs[n] = sSpare;
+        sSpare = t;
+        sTurn = 0;
+        sTex[n] = sFbs[n].tex;
+        sSampler[n] = 0;
+        sMain = sScreen;
+        sInto = -1;
+        sBegun = 0;
+        into(f, 0);
+        glActiveTexture(GL_TEXTURE0);
+        sUnit = 0;
+        whole(sBlit, sTex[n]);
+        gl_forget();
+        glEnable(GL_DEPTH_TEST);
+        arrays();
     }
     else if (m->op == GPU_OP_COPY)
     {
@@ -649,7 +717,8 @@ static void pass(const GpuFrame *f, GLuint fbo, uint32_t ng)
 {
     uint32_t i;
 
-    sMain = fbo;
+    sScreen = sMain = fbo;
+    if ((sTurn = turn_of(f, ng)) != 0) sMain = sSpare.fbo;
     sInto = -1;
     sBegun = 0;
     gl_forget();
@@ -731,13 +800,7 @@ static void draw_frame(GpuFrame *f)
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(f->nv * sizeof(GpuVtx)), f->v, GL_STREAM_DRAW);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sIbo[sBuf]);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(ni * 2), sIdx, GL_STREAM_DRAW);
-        glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(GpuVtx), (const void *)offsetof(GpuVtx, x));
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(GpuVtx), (const void *)offsetof(GpuVtx, u));
-        glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GpuVtx), (const void *)offsetof(GpuVtx, col));
-        glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GpuVtx), (const void *)offsetof(GpuVtx, ofs));
-        glEnableVertexAttribArray(1);
-        glEnableVertexAttribArray(2);
-        glEnableVertexAttribArray(3);
+        arrays();
     }
     pass(f, fbo, ng);
     if (!direct)
