@@ -859,7 +859,9 @@ void OTRGlobals::Initialize() {
 
     std::unordered_set<uint32_t> validHashes = { MM_NTSC_US_10, MM_NTSC_US_GC };
 
-#if (_DEBUG)
+#ifdef LUS_ARM // (the console's log has its own lines; the game's many a second are only in the way)
+    auto defaultLogLevel = spdlog::level::warn;
+#elif (_DEBUG)
     auto defaultLogLevel = spdlog::level::debug;
 #else
     auto defaultLogLevel = spdlog::level::info;

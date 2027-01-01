@@ -116,7 +116,7 @@ static const void *data_hashed(uint64_t hash)
     return p;
 }
 
-static int is_name(const char *p) { return THERE((uint32_t)p) && p[0] == '_' && memcmp(p, "__OTR__", 7) == 0; }
+static int is_name(const char *p) { return THERE((uint32_t)p) && p[0] == '_' && p[1] == '_' && p[2] == 'O' && p[3] == 'T' && p[4] == 'R' && p[5] == '_' && p[6] == '_'; }
 
 static const MmTex *tex_named(const char *name)
 {
@@ -1616,23 +1616,17 @@ static uint32_t moved(uint32_t from, int n)
     return from;
 }
 
-static void vertices(uint32_t from, int n, int at)
+/* vertices into the slots from `at` on, by this matrix */
+static void transformed(const Vtx *v, int at, int n, const float32x4_t *m)
 {
     static const uint32_t bitsLo[4] = { 1, 2, 4, 0 }, bitsHi[4] = { 16, 32, 64, 0 };
-    const Vtx *v = (const Vtx *)from;
     const float seenx[4] = { aspect(), 1.0f, 1.0f, 1.0f };
-    const float32x4_t seen = vld1q_f32(seenx);
-    int i;
+    const float32x4_t seen = vld1q_f32(seenx), m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3];
     const uint32x4_t lo = vld1q_u32(bitsLo), hi = vld1q_u32(bitsHi);
     const int32x2_t scale = { (int32_t)(sTexScale >> 16), (int32_t)(sTexScale & 0xFFFF) };
     const int whole = sTexScale == 0xFFFFFFFFu;
-    float32x4_t m0, m1, m2, m3;
+    int i;
 
-    if (!THERE(from) || at < 0 || at >= VERTS) return;
-    if (at + n > VERTS) n = VERTS - at;
-    if (sMovedN && sBetween < 1.0f) v = (const Vtx *)(uintptr_t)moved(from, n);
-    if (sBothDirty) { mtx_mul(sBoth, sModel[sDepth], sProj); sBothDirty = 0; }
-    m0 = sBoth[0]; m1 = sBoth[1]; m2 = sBoth[2]; m3 = sBoth[3];
     for (i = 0; i < n; i++)
     {
         const int16x4_t p = vld1_s16((const int16_t *)&v[i]), tc = vld1_s16((const int16_t *)&v[i] + 4);
@@ -1656,6 +1650,100 @@ static void vertices(uint32_t from, int n, int at)
         }
     }
     if (sGeo & G_LIGHTING) light_up(v, at, n);
+}
+
+/* Much of what a list loads is off the screen, whole loads at a time: the box around one is looked at first, and if all of it is beyond one of the view's
+ * planes its vertices are only marked as that. A triangle that one of them shares with vertices that are seen needs it after all (known). */
+typedef struct Away { const Vtx *v; float32x4_t both[4], model[4]; unsigned no; int at, n; } Away;
+static Away sAway[VERTS * 2];
+static unsigned sAwayNo;                /* the last one's number */
+static unsigned sAwayOf[VERTS];         /* a slot's, or 0 */
+unsigned gGfxLoadsAway, gGfxLoads, gGfxListsAway;
+
+static unsigned all_out(const Vtx *v, int n, const float32x4_t *m)
+{
+    const float seenx[4] = { aspect(), 1.0f, 1.0f, 1.0f };
+    const float32x4_t seen = vld1q_f32(seenx);
+    int16x4_t lo = vld1_s16((const int16_t *)v), hi = lo;
+    float32x4_t mid, ext, c, e, w, rp, rn;
+    uint32x4_t op, on;
+    int i;
+
+    for (i = 1; i < n; i++)
+    {
+        const int16x4_t p = vld1_s16((const int16_t *)&v[i]);
+
+        lo = vmin_s16(lo, p);
+        hi = vmax_s16(hi, p);
+    }
+    mid = vmulq_n_f32(vcvtq_f32_s32(vaddl_s16(hi, lo)), 0.5f);
+    ext = vmulq_n_f32(vcvtq_f32_s32(vsubl_s16(hi, lo)), 0.5f);
+    c = vmlaq_lane_f32(vmlaq_lane_f32(vmlaq_lane_f32(m[3], m[0], vget_low_f32(mid), 0), m[1], vget_low_f32(mid), 1), m[2], vget_high_f32(mid), 0);
+    w = vdupq_lane_f32(vget_high_f32(c), 1);
+    e = vmulq_f32(c, seen);
+    rp = vsubq_f32(w, e);               /* how far inside the middle is: of x = w, y = w, z = w; of -w */
+    rn = vaddq_f32(w, e);
+#define REACH(i, half, lane) \
+    { \
+        const float32x4_t g = vmulq_f32(m[i], seen), gw = vdupq_lane_f32(vget_high_f32(m[i]), 1); \
+        rp = vmlaq_lane_f32(rp, vabdq_f32(gw, g), half(ext), lane); \
+        rn = vmlaq_lane_f32(rn, vabsq_f32(vaddq_f32(gw, g)), half(ext), lane); \
+    }
+    REACH(0, vget_low_f32, 0)
+    REACH(1, vget_low_f32, 1)
+    REACH(2, vget_high_f32, 0)
+#undef REACH
+    op = vcltq_f32(rp, vdupq_n_f32(0.0f));
+    on = vcltq_f32(rn, vdupq_n_f32(0.0f));
+    return (vgetq_lane_u32(op, 0) & 1) | (vgetq_lane_u32(op, 1) & 2) | (vgetq_lane_u32(op, 2) & 4) | (vgetq_lane_u32(on, 0) & 16) | (vgetq_lane_u32(on, 1) & 32) | (vgetq_lane_u32(on, 2) & 64);
+}
+
+static __attribute__((noinline)) void known(unsigned x)
+{
+    const Away *a = &sAway[sAwayOf[x] % (VERTS * 2)];
+    float32x4_t model[4];
+
+    if (a->no == sAwayOf[x])
+    {
+        memcpy(model, sModel[sDepth], sizeof(model));
+        memcpy(sModel[sDepth], a->model, sizeof(model));
+        transformed(a->v + ((int)x - a->at), (int)x, 1, a->both);
+        memcpy(sModel[sDepth], model, sizeof(model));
+    }
+    sAwayOf[x] = 0;
+}
+
+static void vertices(uint32_t from, int n, int at)
+{
+    const Vtx *v = (const Vtx *)from;
+
+    if (!THERE(from) || at < 0 || at >= VERTS || n <= 0) return;
+    if (at + n > VERTS) n = VERTS - at;
+    if (sBothDirty) { mtx_mul(sBoth, sModel[sDepth], sProj); sBothDirty = 0; }
+    gGfxLoads++;
+    if (sMovedN && sBetween < 1.0f) v = (const Vtx *)(uintptr_t)moved(from, n);
+    if (n >= 6 && v == (const Vtx *)from)
+    {
+        const unsigned out = all_out(v, n, sBoth);
+
+        if (out)
+        {
+            Away *a;
+            int i;
+
+            if (++sAwayNo == 0) sAwayNo = 1;
+            a = &sAway[sAwayNo % (VERTS * 2)];
+            a->v = v; a->no = sAwayNo; a->at = at; a->n = n;
+            memcpy(a->both, sBoth, sizeof(a->both));
+            memcpy(a->model, sModel[sDepth], sizeof(a->model));
+            memset(&sOut[at], (int)out, (size_t)n);
+            for (i = 0; i < n; i++) sAwayOf[at + i] = sAwayNo;
+            gGfxLoadsAway++;
+            return;
+        }
+    }
+    memset(&sAwayOf[at], 0, (size_t)n * sizeof(sAwayOf[0]));
+    transformed(v, at, n, sBoth);
 }
 
 static Place sAt;
@@ -1812,13 +1900,18 @@ static void tri(unsigned a, unsigned b, unsigned c)
     static uint16_t id[VERTS];
     static uint8_t need[VERTS];
     const unsigned v[3] = { a &= VERTS - 1, b &= VERTS - 1, c &= VERTS - 1 };
-    const unsigned any = sOut[a] | sOut[b] | sOut[c];
-    unsigned k, needs;
+    unsigned k, needs, any;
     uint16_t *o;
     GpuRun *r;
 
     gGfxTris++;
     if (sOut[a] & sOut[b] & sOut[c]) { gGfxOff++; return; }
+    if (UNLIKELY(sAwayOf[a] | sAwayOf[b] | sAwayOf[c]))
+    {
+        for (k = 0; k < 3; k++) if (sAwayOf[v[k]]) known(v[k]);
+        if (sOut[a] & sOut[b] & sOut[c]) { gGfxOff++; return; }
+    }
+    any = sOut[a] | sOut[b] | sOut[c];
     if (sGeo & G_CULL_BOTH)
     {
         const float *p = (const float *)&sClip[a], *q = (const float *)&sClip[b], *s = (const float *)&sClip[c];
@@ -2178,6 +2271,7 @@ static void run_list(const Gfx *g, int depth)
             case (u8)G_MODIFYVTX:
                 if (!sS2dex && (w0 >> 16 & 255) == G_MWO_POINT_ST && (w0 >> 1 & 0x7FFF) < VERTS)
                 {
+                    if (sAwayOf[w0 >> 1 & 0x7FFF]) known(w0 >> 1 & 0x7FFF);
                     sUv[w0 >> 1 & 0x7FFF] = w1 >> 16 | w1 << 16;
                     sVtxGen[w0 >> 1 & 0x7FFF] = 0;
                 }
@@ -2260,6 +2354,7 @@ static void run_list(const Gfx *g, int depth)
             {
                 const unsigned x = w0 & 0xFFF;
 
+                if (x < VERTS && sAwayOf[x]) known(x);
                 if (x < VERTS && (vgetq_lane_f32(sClip[x], 2) <= (float)w1 || (sGeoX & G_EX_ALWAYS_EXECUTE_BRANCH)))
                 {
                     const Gfx *to = data_hashed((uint64_t)g[1].words.w0 << 32 | g[1].words.w1);
@@ -2469,6 +2564,15 @@ static void run_list(const Gfx *g, int depth)
                 if (sModeH != (w0 & 0xFFFFFF) || sModeL != w1) { sModeH = w0 & 0xFFFFFF; sModeL = w1; sDirty = 1; }
                 break;
             case (u8)G_ENDDL: sMarker = 0; return;
+            case (u8)G_CULLDL:          /* the box around all that follows, as vertices: none of it is seen if they are all beyond one plane */
+            {
+                unsigned x = (w0 & 0xFFFF) >> 1, end = (w1 & 0xFFFF) >> 1, out = 0x77;
+
+                if (sS2dex || end >= VERTS || x >= end) break;
+                for (; x <= end; x++) out &= sOut[x];
+                if (out) { gGfxListsAway++; sMarker = 0; return; }
+                break;
+            }
             default: break;
         }
     }
@@ -2512,6 +2616,7 @@ void gfx_picture(const void *list, float between)
     memcpy(sScis, whole, sizeof(whole));
     memcpy(sVpClip, whole, sizeof(whole));
     sVpSx = sVpTx = sNatW / 2; sVpSy = sVpTy = sNatH / 2;
+    memset(sAwayOf, 0, sizeof(sAwayOf));
     sDirty = 1;
     run_list(list, 0);
     upload(0, 0, 0, 0, 0, NULL);

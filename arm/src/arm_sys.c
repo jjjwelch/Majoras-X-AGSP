@@ -681,7 +681,7 @@ void arm_picture_done(void)
     static uint64_t report, last, longest;
     static unsigned frames, late;
     static int started;
-    extern unsigned gGfxDropped, gGfxTris, gGfxCut, gGfxAway, gGfxOff, gGfxMade;
+    extern unsigned gGfxDropped, gGfxTris, gGfxCut, gGfxAway, gGfxOff, gGfxMade, gGfxLoads, gGfxLoadsAway;
     extern double gGfxMs;
     extern int mm_audio_ran_out(void);         /* AlsaAudioPlayer.cpp */
     uint64_t t0 = arm_now_ms();
@@ -697,10 +697,10 @@ void arm_picture_done(void)
         unsigned n;
 
         gpu_perf(&d, &s, &w, &n);
-        arm_log("video: %.1f pictures/s; each: list %.1f ms, drawing %.1f, showing %.1f, the game waited %.1f; longest %u ms, %u late; %u triangles (%u turned away, %u off the screen, %u cut); %u textures made; the sound ran out %d times%s\n",
-                frames * 1000.0 / (double)(t0 - report), gGfxMs / frames, d, s, w, (unsigned)longest, gArmLate - late, gGfxTris / frames, gGfxAway / frames, gGfxOff / frames, gGfxCut / frames, gGfxMade, mm_audio_ran_out(),
+        arm_log("video: %.1f pictures/s; each: list %.1f ms, drawing %.1f, showing %.1f, the game waited %.1f; longest %u ms, %u late; %u triangles (%u turned away, %u off the screen, %u cut), %u loads (%u off the screen); %u textures made; the sound ran out %d times%s\n",
+                frames * 1000.0 / (double)(t0 - report), gGfxMs / frames, d, s, w, (unsigned)longest, gArmLate - late, gGfxTris / frames, gGfxAway / frames, gGfxOff / frames, gGfxCut / frames, gGfxLoads / frames, gGfxLoadsAway / frames, gGfxMade, mm_audio_ran_out(),
                 gGfxDropped ? " DROPPED" : "");
-        gGfxTris = gGfxAway = gGfxOff = gGfxCut = gGfxDropped = gGfxMade = 0;
+        gGfxTris = gGfxAway = gGfxOff = gGfxCut = gGfxDropped = gGfxMade = gGfxLoads = gGfxLoadsAway = 0;
         gGfxMs = 0;
         late = gArmLate;
         frames = 0;
