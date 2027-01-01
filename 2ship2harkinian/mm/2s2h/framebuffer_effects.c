@@ -151,7 +151,7 @@ void FB_DrawFromFramebuffer(Gfx** gfxp, s32 fb, u8 alpha) {
  * every trail as a dark smear (the N64's blender truncates).
  */
 void FB_DrawBlurFromFramebuffer(Gfx** gfxp, s32 fb, u8 alpha) {
-#ifdef LUS_XBOX
+#if defined(LUS_XBOX) && !defined(LUS_ARM) // (24 bits here: what stays is two steps of 255 at most, and the plain copy is quicker)
     FB_DrawFullScreen(gfxp, fb, alpha, true);
 #else
     FB_DrawFullScreen(gfxp, fb, alpha, false);
@@ -174,11 +174,7 @@ static void FB_DrawFullScreen(Gfx** gfxp, s32 fb, u8 alpha, u8 fade) {
     gSPSetGeometryMode(gfx++, G_ZBUFFER | G_SHADE | G_SHADING_SMOOTH);
 
     if (fade) {
-#ifdef LUS_ARM // (24-bit colour here: two of its steps are enough)
-        gDPSetPrimColor(gfx++, 0, 0, 2, 2, 2, 255);
-#else
         gDPSetPrimColor(gfx++, 0, 0, 8, 4, 8, 255);
-#endif
         gDPSetCombineLERP(gfx++, TEXEL0, PRIMITIVE, ENVIRONMENT, 0, 0, 0, 0, ENVIRONMENT, TEXEL0, PRIMITIVE, ENVIRONMENT,
                           0, 0, 0, 0, ENVIRONMENT);
     } else {
